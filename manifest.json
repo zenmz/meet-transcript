@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Meet Transcript",
-  "version": "0.8.0",
-  "description": "Transkrip Google Meet dari caption & rekam meeting Teams/Webex/Slack/Discord/Zoom web, lalu jadikan Minutes of Meeting.",
+  "version": "0.9.0",
+  "description": "Transkrip Google Meet & Zoom web dari caption, rekam meeting Teams/Webex/Slack/Discord/Zoom web, lalu jadikan Minutes of Meeting.",
   "minimum_chrome_version": "116",
   "permissions": ["sidePanel", "storage", "unlimitedStorage", "tabCapture", "offscreen", "activeTab", "contextMenus", "scripting"],
   "host_permissions": [
