@@ -45,9 +45,9 @@ test('mergeSttChunks chunk error → penanda, segmen kosong dilewati', () => {
 
 const { sttMode, sttEndpoint, WHISPER_DEFAULT, DEFAULT_LANGUAGE } = globalThis.MeetStt;
 
-test('sttMode: settings kosong (instalasi baru) → whisper-local', () => {
-  assert.equal(sttMode({}), 'whisper-local');
-  assert.equal(sttMode(), 'whisper-local');
+test('sttMode: settings kosong (instalasi baru) → chrome', () => {
+  assert.equal(sttMode({}), 'chrome');
+  assert.equal(sttMode(), 'chrome');
 });
 
 test('sttMode: sttMode tersimpan menang atas tebakan apa pun', () => {
@@ -58,30 +58,20 @@ test('sttMode: sttMode tersimpan menang atas tebakan apa pun', () => {
 // jatuh ke aturan penurunan, bukan bocor keluar sebagai mode yang tak dikenal
 // offscreen (transkrip diam-diam dikirim entah ke mana / gagal tanpa pesan).
 test('sttMode migrasi: sttMode browser tersimpan → diturunkan ulang', () => {
-  assert.equal(sttMode({ sttMode: 'browser' }), 'whisper-local');
-  assert.equal(sttMode({ sttMode: 'browser', sttBaseUrl: 'http://localhost:8080/v1' }), 'whisper-local');
+  assert.equal(sttMode({ sttMode: 'browser', sttBaseUrl: 'http://localhost:8080/v1' }), 'api');
   assert.equal(sttMode({ sttMode: 'browser', sttBaseUrl: 'https://api.openai.com/v1' }), 'api');
   // Mode browser = audio tak pernah keluar mesin. Tanpa STT URL yang dipilih
   // user, TIDAK boleh jatuh ke endpoint+key chat (audio meeting terkirim ke
-  // api.openai.com diam-diam); jatuh ke whisper lokal yang gagal terang-terangan.
-  assert.equal(sttMode({ sttMode: 'browser', apiKey: 'k' }), 'whisper-local');
-  assert.equal(sttMode({ sttMode: 'browser', baseUrl: 'https://api.openai.com/v1' }), 'whisper-local');
+  // api.openai.com diam-diam); Chrome on-device memegang janji yang sama.
+  assert.equal(sttMode({ sttMode: 'browser' }), 'chrome');
+  assert.equal(sttMode({ sttMode: 'browser', apiKey: 'k' }), 'chrome');
+  assert.equal(sttMode({ sttMode: 'browser', baseUrl: 'https://api.openai.com/v1' }), 'chrome');
+  assert.equal(sttEndpoint({ sttMode: 'browser', apiKey: 'k' }).mode, 'chrome');
 });
 
-test('sttEndpoint: settings browser lama → mode http, bukan browser', () => {
-  const r = sttEndpoint({ sttMode: 'browser', sttBrowserModel: 'Xenova/whisper-small' });
-  assert.equal(r.mode, 'http');
-  assert.equal(r.baseUrl, WHISPER_DEFAULT);
-});
-
-test('sttMode migrasi: sttBaseUrl lokal → whisper-local (port apa pun)', () => {
-  assert.equal(sttMode({ sttBaseUrl: 'http://localhost:8080/v1' }), 'whisper-local');
-  assert.equal(sttMode({ sttBaseUrl: 'http://127.0.0.1:9000/v1' }), 'whisper-local');
-});
-
-test('sttMode migrasi: sttBaseUrl remote / rusak → api', () => {
+test('sttMode migrasi: sttBaseUrl tersimpan tanpa mode → api (lokal maupun remote)', () => {
+  assert.equal(sttMode({ sttBaseUrl: 'http://localhost:8080/v1' }), 'api');
   assert.equal(sttMode({ sttBaseUrl: 'https://api.openai.com/v1' }), 'api');
-  assert.equal(sttMode({ sttBaseUrl: 'bukan url' }), 'api');
 });
 
 test('sttMode migrasi: mode chat lama (endpoint chat terisi) → api, bukan whisper', () => {
@@ -91,10 +81,15 @@ test('sttMode migrasi: mode chat lama (endpoint chat terisi) → api, bukan whis
   assert.equal(sttMode({ baseUrl: 'https://x/v1' }), 'api');
 });
 
-test('sttEndpoint whisper-local: URL kosong → default localhost, apiKey chat TIDAK ikut', () => {
-  assert.deepEqual(
-    sttEndpoint({ sttMode: 'whisper-local', baseUrl: 'https://x/v1', apiKey: 'k' }),
+// Mode whisper-local dihapus (STT API melayani server lokal juga). Settings
+// lama yang masih menyimpannya tetap ke server lokal yang sama — URL kosongnya
+// TIDAK boleh jatuh ke endpoint + key chat seperti mode api biasa.
+test('migrasi whisper-local: jadi api, URL kosong tetap localhost, apiKey chat TIDAK ikut', () => {
+  const s = { sttMode: 'whisper-local', baseUrl: 'https://x/v1', apiKey: 'k' };
+  assert.equal(sttMode(s), 'api');
+  assert.deepEqual(sttEndpoint(s),
     { mode: 'http', baseUrl: WHISPER_DEFAULT, apiKey: '', model: 'whisper-1', language: DEFAULT_LANGUAGE });
+  assert.equal(sttEndpoint({ ...s, sttBaseUrl: 'http://10.0.0.5:9000/v1' }).baseUrl, 'http://10.0.0.5:9000/v1');
 });
 
 test('sttEndpoint api: sttBaseUrl terisi → apiKey utama TIDAK ikut', () => {

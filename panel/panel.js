@@ -1,6 +1,8 @@
 // panel/panel.js — render live transcript, riwayat, settings dari storage.
 const M = globalThis.MeetMerge;
 const view = document.getElementById('view');
+// Bar Simpan Settings; kosong (dan tersembunyi lewat CSS) di tab lain.
+const footer = document.getElementById('footer');
 let tab = 'live';
 let viewingId = null; // di tab Riwayat: meeting yang sedang dibuka
 let status = { id: null, inCall: false, captionsOn: false, lastSegmentAt: 0, captionsOnAt: 0 };
@@ -24,7 +26,7 @@ const { el, mkBtn, mkDropdown } = globalThis.MeetUi;
 // Minta izin host sekaligus untuk semua base URL: dua request permintaan
 // berurutan di satu klik kehilangan user activation di antara dialog (throw
 // "must be called during a user gesture") — satu dialog gabungan menghindari
-// itu. Dipakai Simpan, Tes koneksi, dan Generate transkrip; wajib dipanggil
+// itu. Dipakai Simpan, Tes AI/STT, dan Generate transkrip; wajib dipanggil
 // sebelum await lain di handler klik.
 // invalidUrl ditandai di objek error, bukan dicocokkan dari teks pesannya:
 // pemanggil harus bisa membedakan "URL-nya salah, jangan simpan" dari "izin
@@ -246,6 +248,7 @@ async function renderMeeting(id, live, epoch) {
   const stickToBottom = live && (!sameView || view.scrollHeight - view.scrollTop - view.clientHeight < 40);
   const prevTop = sameView ? view.scrollTop : 0;
   view.replaceChildren();
+  footer.replaceChildren();
 
   // Tidak digate "Sumber transkrip": rekam audio/video boleh dipakai di mode
   // caption juga (caption jalan live, rekaman jadi arsip yang bisa ditranskrip
@@ -428,14 +431,17 @@ async function renderMeeting(id, live, epoch) {
       const jalankan = async (r, setLabel) => {
         setLabel('Mentranskrip…');
         momErrors.delete(meeting.id);
-        // Izin host STT diminta DI SINI, klik ini user gesture-nya — bukan saat
-        // Simpan Settings, supaya user mode caption yang tak pernah memakai STT
-        // tak ditanya izin localhost. Dipanggil sebelum await apa pun: gesture
-        // hilang setelah round-trip. Sudah diizinkan → resolve tanpa dialog.
+        // Izin host STT (atau paket bahasa mode Chrome) disiapkan DI SINI, klik
+        // ini user gesture-nya — bukan saat Simpan Settings, supaya user mode
+        // caption yang tak pernah memakai STT tak ditanya izin localhost.
+        // Dipanggil sebelum await lain: gesture hilang setelah round-trip.
+        // Sudah siap → resolve tanpa dialog/unduhan.
+        const ep = globalThis.MeetStt.sttEndpoint(settingsCache);
         try {
-          await ensureOrigins([globalThis.MeetStt.sttEndpoint(settingsCache).baseUrl].filter(Boolean));
+          if (ep.mode === 'chrome') await ensureSpeechPack(globalThis.MeetChromeStt.speechLang(ep.language));
+          else await ensureOrigins([ep.baseUrl].filter(Boolean));
         } catch (e) {
-          momErrors.set(meeting.id, e.message + ' Transkrip tidak dijalankan — cek STT Base URL di Settings.');
+          momErrors.set(meeting.id, e.message + ' Transkrip tidak dijalankan — cek Transkrip audio (STT) di Settings.');
           render();
           return;
         }
@@ -490,6 +496,7 @@ async function renderHistory(epoch) {
   if (epoch !== renderEpoch) return;
   lastRenderedKey = null;
   view.replaceChildren();
+  footer.replaceChildren();
   if (!items.length) {
     view.append(el('p', 'muted', 'Belum ada riwayat.'));
     return;
@@ -506,6 +513,23 @@ async function renderHistory(epoch) {
   }
 }
 
+// Bagian Settings yang sedang terbuka — bertahan antar render (Simpan, import,
+// pindah tab), supaya bagian yang sedang diisi tidak menutup sendiri.
+const openSections = new Set(['meet']);
+
+// Paket bahasa STT bawaan Chrome. install() hanya mau jalan di dalam klik user
+// (dialog tidak ada; Chrome langsung mengunduh), jadi dipanggil dari handler
+// klik — Pasang paket bahasa di Settings dan Generate transkrip di Riwayat.
+async function ensureSpeechPack(lang) {
+  const st = await globalThis.MeetChromeStt.availability(lang);
+  if (st === 'available') return;
+  if (st === 'unavailable') throw new Error(`STT bawaan Chrome tidak mendukung bahasa ${lang} di Chrome ini.`);
+  const C = globalThis.SpeechRecognition || globalThis.webkitSpeechRecognition;
+  if (!await C.install({ langs: [lang], processLocally: true })) {
+    throw new Error(`Paket bahasa ${lang} gagal dipasang.`);
+  }
+}
+
 async function renderSettings(epoch) {
   const { settings = {} } = await chrome.storage.local.get('settings');
   if (epoch !== renderEpoch) return;
@@ -513,33 +537,75 @@ async function renderSettings(epoch) {
   view.replaceChildren();
   view.append(el('h2', null, 'Settings'));
 
+  // Satu bagian per urusan, bisa dilipat. Ringkasan setelan aktif tampil di
+  // judulnya, jadi bagian yang tertutup tetap terbaca isinya.
+  const section = (key, title) => {
+    const d = el('details', 'section');
+    d.open = openSections.has(key);
+    d.addEventListener('toggle', () => { if (d.open) openSections.add(key); else openSections.delete(key); });
+    const hint = el('span', 'hint');
+    const summary = el('summary');
+    summary.append(el('span', 'title', title), hint);
+    const body = el('div', 'section-body');
+    d.append(summary, body);
+    view.append(d);
+    return { box: d, body, hint: (t) => { hint.textContent = t ? ' · ' + t : ''; } };
+  };
+  const optionsOf = (select, pairs) => {
+    for (const [value, textContent] of pairs) select.append(Object.assign(document.createElement('option'), { value, textContent }));
+    return select;
+  };
+  const labelOf = (select) => select.selectedOptions[0]?.textContent ?? '';
+  const secMeet = section('meet', 'Transkrip rapat');
+  const secRec = section('rec', 'Rekaman');
+  const secStt = section('stt', 'Transkrip audio (STT)');
+  const secAi = section('ai', 'MoM & AI');
+  const secBackup = section('backup', 'Backup');
+  // Firefox tak bisa merekam: bagian rekaman & STT tak punya arti di sana.
+  secRec.box.hidden = !HAS_AUDIO;
+  secStt.box.hidden = !HAS_AUDIO;
+
   // Tiap field dibungkus satu div supaya barisnya (label + input) bisa
   // disembunyikan utuh: field STT yang tidak relevan dengan mode terpilih
   // hanya bikin bingung, dan label yatim lebih buruk lagi.
   const rowOf = new WeakMap();
-  const field = (label, input) => {
+  const field = (parent, label, input) => {
     const row = el('div');
     row.append(el('label', null, label), input);
-    view.append(row);
+    parent.append(row);
     rowOf.set(input, row);
     return input;
   };
   const show = (input, on) => { rowOf.get(input).hidden = !on; };
-  const DEFAULT_BASE = globalThis.MeetOpenAI.DEFAULT_BASE_URL;
-  const baseUrl = field('Base URL (OpenAI-compatible)',
-    Object.assign(document.createElement('input'), { value: settings.baseUrl ?? DEFAULT_BASE }));
-  const apiKey = field('API key',
-    Object.assign(document.createElement('input'), { type: 'password', value: settings.apiKey ?? '' }));
-  const model = field('Model',
-    Object.assign(document.createElement('input'), { value: settings.model ?? 'gpt-4o-mini' }));
-  const template = field('Template MoM ({{transcript}} = transkrip)',
-    Object.assign(document.createElement('textarea'), { value: settings.momTemplate ?? M.DEFAULT_MOM_TEMPLATE }));
+  const input = (props) => Object.assign(document.createElement('input'), props);
+  // Satu tombol tes + baris hasilnya, di bagian yang diujinya.
+  const tester = (parent, text, run) => {
+    const b = el('button', null, text);
+    const out = el('span', 'muted', '');
+    b.addEventListener('click', async () => {
+      b.disabled = true;
+      out.className = 'muted';
+      out.textContent = ' Menguji…';
+      try {
+        out.className = 'ok';
+        out.textContent = ' ' + await run();
+      } catch (e) {
+        out.className = 'err';
+        out.textContent = ' ✗ Gagal: ' + (e?.message ?? e);
+      } finally {
+        // finally, bukan setelah catch: apa pun yang dilempar di dalam catch
+        // meninggalkan tombol ini disabled selamanya.
+        b.disabled = false;
+      }
+    });
+    const row = el('div', 'actions');
+    row.append(b, out);
+    parent.append(row);
+  };
 
-  const source = field('Sumber transkrip',
-    Object.assign(document.createElement('select'), { innerHTML: '' }));
-  for (const [val, label] of [['caption', 'Caption Meet'], ['audio', 'Rekam audio']]) {
-    source.append(Object.assign(document.createElement('option'), { value: val, textContent: label }));
-  }
+  // ── Transkrip rapat ────────────────────────────────────────────────────
+  const source = field(secMeet.body, 'Sumber transkrip Google Meet', optionsOf(document.createElement('select'),
+    [['caption', 'Caption Meet (CC)'], ['audio', 'Rekam audio → STT']]));
   source.value = settings.transcriptSource ?? 'caption';
 
   // Caption disembunyikan dari layar Meet secara bawaan (content/captionhide.js)
@@ -549,6 +615,7 @@ async function renderSettings(epoch) {
     { type: 'checkbox', checked: settings.hideCaptions !== false });
   const hideLabel = el('label');
   hideLabel.append(hideBox, 'Sembunyikan caption di layar Meet (transkrip tetap jalan)');
+  hideLabel.className = 'check';
   // Ditulis LANGSUNG saat diubah, tak menunggu Simpan: jalur Simpan bisa
   // ditolak karena URL LLM yang salah — soal yang tak ada hubungannya dengan
   // menampilkan caption. Digabung ke settings TERSIMPAN, bukan isi form, supaya
@@ -559,18 +626,20 @@ async function renderSettings(epoch) {
   });
   const hideRow = el('div');
   hideRow.append(hideLabel);
-  view.append(hideRow);
 
   // Pemilih bahasa milik Meet hidup DI DALAM area caption, jadi ia ikut
   // tersembunyi oleh checkbox di atas. Tanpa kontrol ini bahasa caption tak
   // terjangkau sama sekali di Firefox — popup yang memegangnya di Chrome tidak
   // ada di sana (ikon Firefox membuka sidebar, dan tak ada tabCapture yang
   // membuat popup itu perlu).
-  const captionLang = field('Bahasa caption Meet', document.createElement('select'));
-  for (const [val, label] of [['id', 'Indonesia'], ['en', 'English']]) {
-    captionLang.append(Object.assign(document.createElement('option'), { value: val, textContent: label }));
-  }
+  const captionLang = field(secMeet.body, 'Bahasa caption Meet',
+    optionsOf(document.createElement('select'), [['id', 'Indonesia'], ['en', 'English']]));
   captionLang.value = settings.captionLang ?? 'id';
+  secMeet.body.append(hideRow);
+  secMeet.body.append(el('div', 'muted',
+    'Caption: CC Meet wajib menyala selama rapat. Rekam audio: transkrip dibuat dari '
+    + 'rekaman lewat STT di bagian Transkrip audio. Rekaman Teams, Webex, Slack, Discord, '
+    + 'dan Zoom selalu disimpan tanpa transkrip — buat lewat Riwayat → Generate transkrip.'));
   // Ditulis langsung saat diubah, alasan yang sama dengan hideCaptions di atas.
   captionLang.addEventListener('change', async () => {
     const cur = (await chrome.storage.local.get('settings')).settings ?? {};
@@ -588,7 +657,7 @@ async function renderSettings(epoch) {
     const cur = (await chrome.storage.local.get('settings')).settings ?? {};
     await chrome.storage.local.set({ settings: { ...cur, mic: micBox.checked } });
   });
-  const micLabel = el('label');
+  const micLabel = el('label', 'check');
   micLabel.append(micBox, 'Rekam mikrofon');
   const micBtn = el('button', null, 'Izinkan mikrofon');
   micBtn.addEventListener('click', () => chrome.runtime.sendMessage({ type: 'open-mic-permission' }).catch(() => {}));
@@ -596,44 +665,90 @@ async function renderSettings(epoch) {
   micRow.append(micBtn);
   micWrap.append(micLabel, micRow, el('div', 'muted',
     'Tanpa headset, suara peserta dari speaker bisa ikut terekam lewat mic (dobel).'));
-  micWrap.hidden = !HAS_AUDIO;
-  view.append(micWrap);
+  secRec.body.append(micWrap);
+  const recHint = () => secRec.hint(micBox.checked ? 'tab + mikrofon' : 'audio tab saja');
+  micBox.addEventListener('change', recHint);
+  recHint();
 
+  // ── Transkrip audio (STT) ──────────────────────────────────────────────
   const ST = globalThis.MeetStt;
-  const sttModeSel = field('Mode STT',
-    Object.assign(document.createElement('select'), { innerHTML: '' }));
-  for (const [val, label] of [
-    ['whisper-local', 'Whisper lokal (server sendiri)'],
+  const MC = globalThis.MeetChromeStt;
+  const sttModeSel = field(secStt.body, 'Mode STT', optionsOf(document.createElement('select'), [
+    ['chrome', 'Bawaan Chrome (on-device)'],
     ['api', 'STT API'],
-  ]) {
-    sttModeSel.append(Object.assign(document.createElement('option'), { value: val, textContent: label }));
-  }
+  ]));
   sttModeSel.value = ST.sttMode(settings);
 
-  // Info per mode, langsung di bawah dropdown. Mode API tidak punya baris ini:
-  // field-nya (URL, key, model, bahasa) sudah menerangkan dirinya sendiri.
+  // Info per mode, langsung di bawah dropdown.
   const INFO = {
-    'whisper-local': 'Audio dikirim ke server whisper OpenAI-compatible milikmu sendiri '
-      + '(whisper.cpp, faster-whisper, dll) di URL di bawah. Audio tidak keluar dari '
-      + 'jaringanmu, tapi servernya harus jalan saat transkrip dibuat — kalau mati, '
-      + 'transkrip gagal dan audionya tetap tersimpan untuk dicoba lagi.',
+    chrome: 'Speech recognition bawaan Chrome, diproses di komputer ini — tanpa server '
+      + 'dan tanpa API key. Rekaman bersumber Rekam audio ditranskrip sambil direkam. '
+      + 'Generate transkrip di Riwayat memutar ulang rekaman tanpa suara, jadi butuh '
+      + 'waktu sepanjang rekamannya.',
+    api: 'Endpoint OpenAI-compatible (/audio/transcriptions): layanan cloud seperti '
+      + 'Groq/OpenAI, atau server whisper lokal milikmu sendiri (mis. '
+      + `${ST.WHISPER_DEFAULT}). Server lokal tak butuh API key.`,
   };
   const sttInfo = el('div', 'info');
-  view.append(sttInfo);
-  // Kosong TIDAK ditampilkan apa adanya untuk whisper-local: sttEndpoint
-  // memakai WHISPER_DEFAULT kalau URL-nya kosong, jadi field kosong berarti UI
-  // menyembunyikan URL yang sebenarnya dipakai — terlihat seperti setelan yang
-  // hilang padahal request-nya tetap jalan ke localhost:8080.
-  const savedMode = ST.sttMode(settings);
-  const initialUrl = settings.sttBaseUrl || (savedMode === 'api' ? '' : ST.WHISPER_DEFAULT);
-  const sttBaseUrl = field('STT Base URL',
-    Object.assign(document.createElement('input'), { value: initialUrl }));
-  const sttApiKey = field('STT API key (kosong = tanpa auth)',
-    Object.assign(document.createElement('input'), { type: 'password', value: settings.sttApiKey ?? '' }));
-  const sttModel = field('Model STT',
-    Object.assign(document.createElement('input'), { value: settings.sttModel ?? ST.DEFAULT_API_MODEL }));
-  const sttLanguage = field('Bahasa STT (mis. id, en — kosong = auto)',
-    Object.assign(document.createElement('input'), { value: settings.sttLanguage ?? ST.DEFAULT_LANGUAGE }));
+  secStt.body.append(sttInfo);
+
+  // Paket bahasa mode Chrome: status + tombol pasang (klik = user gesture yang
+  // diminta install()).
+  const packRow = el('div', 'actions');
+  const packStatus = el('span', 'muted', '');
+  const packBtn = el('button', null, 'Pasang paket bahasa');
+  packRow.append(packStatus, packBtn);
+  // Settings lama bermode whisper lokal dengan URL kosong memakai
+  // WHISPER_DEFAULT (sttEndpoint) — URL itu ditampilkan, bukan kosong: field
+  // kosong di mode API berarti "ikut endpoint chat", dan Simpan akan diam-diam
+  // memindahkan audio ke sana.
+  const initialUrl = settings.sttBaseUrl
+    || (settings.sttMode === 'whisper-local' ? ST.WHISPER_DEFAULT : '');
+  const sttBaseUrl = field(secStt.body, 'STT Base URL (kosong = ikut Base URL MoM & AI)',
+    input({ value: initialUrl, placeholder: 'https://api.groq.com/openai/v1' }));
+  const sttApiKey = field(secStt.body, 'STT API key (kosong = tanpa auth)',
+    input({ type: 'password', value: settings.sttApiKey ?? '' }));
+  // Whisper lokal lama mengirim 'whisper-1' (field Model-nya tersembunyi):
+  // nilai itu yang dibawa ke mode API, bukan model cloud bawaan.
+  const sttModel = field(secStt.body, 'Model STT', input({
+    value: settings.sttModel ?? (settings.sttMode === 'whisper-local' ? 'whisper-1' : ST.DEFAULT_API_MODEL),
+  }));
+  const sttLanguage = field(secStt.body, 'Bahasa STT (mis. id, en)',
+    input({ value: settings.sttLanguage ?? ST.DEFAULT_LANGUAGE }));
+  const speechLang = () => MC.speechLang(sttLanguage.value);
+  secStt.body.append(packRow); // di bawah Bahasa: paketnya mengikuti bahasa itu
+
+  // Status dibaca ulang tiap mode/bahasa berubah. Token: jawaban lama yang
+  // datang belakangan tak boleh menimpa status bahasa yang baru dipilih.
+  let packToken = 0;
+  async function refreshPack() {
+    const token = ++packToken;
+    const lang = speechLang();
+    packStatus.className = 'muted';
+    packStatus.textContent = ` Paket bahasa ${lang}: memeriksa…`;
+    const st = await MC.availability(lang).catch(() => 'unavailable');
+    if (token !== packToken) return;
+    const TEXT = { available: '✓ terpasang', downloadable: 'belum terpasang',
+      downloading: 'sedang diunduh…', unavailable: 'tidak didukung Chrome ini' };
+    packStatus.className = st === 'available' ? 'ok' : st === 'unavailable' ? 'err' : 'muted';
+    packStatus.textContent = ` Paket bahasa ${lang}: ${TEXT[st] ?? st}`;
+    packBtn.hidden = st === 'available' || st === 'unavailable';
+  }
+  packBtn.addEventListener('click', async () => {
+    packBtn.disabled = true;
+    packStatus.className = 'muted';
+    packStatus.textContent = ` Mengunduh paket bahasa ${speechLang()}…`;
+    try {
+      await ensureSpeechPack(speechLang());
+      await refreshPack();
+    } catch (e) {
+      packStatus.className = 'err';
+      packStatus.textContent = ' ✗ ' + (e?.message ?? e);
+    } finally {
+      packBtn.disabled = false;
+    }
+  });
+  sttLanguage.addEventListener('change', () => { if (sttModeSel.value === 'chrome') refreshPack(); });
 
   // Mode menentukan field mana yang relevan. URL/key/model/bahasa tetap
   // tersimpan walau tersembunyi supaya pindah mode bolak-balik tidak
@@ -642,53 +757,54 @@ async function renderSettings(epoch) {
   // di Riwayat memakai STT walau sumbernya caption — rekaman platform selain
   // Meet dan Meet bermode caption hanya bisa ditranskrip lewat tombol itu.
   function applyMode() {
-    const audio = HAS_AUDIO;
     const m = sttModeSel.value;
     // Field tetap DIBUAT (doSave membaca value-nya, jadi setelan STT yang
     // tersimpan tidak hangus saat Simpan di Firefox) — cuma barisnya yang hilang.
     show(source, HAS_AUDIO);
-    show(sttModeSel, audio);
-    show(sttBaseUrl, audio);
-    show(sttApiKey, audio && m === 'api');
-    show(sttModel, audio && m === 'api');
-    // whisper-local IKUT mengirim language ke servernya (sttEndpoint), jadi
-    // menyembunyikan field-nya berarti nilainya dipakai tapi tak bisa diubah.
-    show(sttLanguage, audio);
-    const info = audio && INFO[m];
-    sttInfo.textContent = info ? 'ⓘ ' + INFO[m] : '';
-    sttInfo.hidden = !info;
+    show(sttBaseUrl, m === 'api');
+    show(sttApiKey, m === 'api');
+    show(sttModel, m === 'api');
+    // Semua mode memakai bahasa: API mengirimnya ke server, Chrome memilih
+    // paket bahasa dengannya. Kosong = deteksi otomatis hanya di API.
+    sttLanguage.placeholder = m === 'chrome' ? 'kosong = id' : 'kosong = deteksi otomatis';
+    packRow.hidden = m !== 'chrome';
+    if (m === 'chrome' && HAS_AUDIO) refreshPack();
+    sttInfo.textContent = INFO[m] ? 'ⓘ ' + INFO[m] : '';
+    sttInfo.hidden = !INFO[m];
+    secStt.hint(labelOf(sttModeSel));
   }
-  // Satu field dipakai dua mode yang bentuk URL-nya sama sekali berbeda
-  // (localhost whisper vs endpoint STT publik), jadi isinya diingat PER MODE.
-  // Sebelumnya berpindah mode menimpa/mengosongkan field begitu saja: URL yang
-  // sudah diketik lenyap dalam sekali klik, dan kalau lalu ditekan Simpan yang
-  // tersimpan adalah kosong — persis seperti "STT Base URL tidak disimpan".
-  const urlByMode = { 'whisper-local': ST.WHISPER_DEFAULT, api: '' };
-  let urlMode = savedMode === 'api' ? 'api' : 'whisper-local';
-  urlByMode[urlMode] = initialUrl;
-  sttModeSel.addEventListener('change', () => {
-    urlByMode[urlMode] = sttBaseUrl.value.trim(); // simpan yang sedang tampil
-    urlMode = sttModeSel.value;
-    sttBaseUrl.value = urlByMode[urlMode];
-    applyMode();
-  });
+  // Mode Chrome cuma menyembunyikan field API — isinya dibiarkan, jadi pindah
+  // mode bolak-balik tak menghapus endpoint yang sudah benar.
+  sttModeSel.addEventListener('change', applyMode);
   applyMode();
 
-  const note = el('span', 'muted', '');
-  const setNote = (cls, text) => { note.className = cls; note.textContent = ' ' + text; };
+  // ── MoM & AI ───────────────────────────────────────────────────────────
+  const DEFAULT_BASE = globalThis.MeetOpenAI.DEFAULT_BASE_URL;
+  const baseUrl = field(secAi.body, 'Base URL (OpenAI-compatible)', input({ value: settings.baseUrl ?? DEFAULT_BASE }));
+  const apiKey = field(secAi.body, 'API key', input({ type: 'password', value: settings.apiKey ?? '' }));
+  const model = field(secAi.body, 'Model', input({ value: settings.model ?? 'gpt-4o-mini' }));
+  const template = field(secAi.body, 'Template MoM ({{transcript}} = transkrip)',
+    Object.assign(document.createElement('textarea'), { value: settings.momTemplate ?? M.DEFAULT_MOM_TEMPLATE }));
+  const aiHint = () => secAi.hint(model.value.trim() || 'gpt-4o-mini');
+  model.addEventListener('input', aiHint);
+  aiHint();
+  const meetHint = () => secMeet.hint(labelOf(source));
+  source.addEventListener('change', meetHint);
+  meetHint();
 
   const normalizedBase = () => (baseUrl.value.trim() || DEFAULT_BASE).replace(/\/+$/, '');
   const sttBaseValue = () => sttBaseUrl.value.trim().replace(/\/+$/, '');
-  // Yang DIPAKAI untuk jaringan saat Simpan: hanya mode Rekam audio, satu-
-  // satunya mode yang mentranskrip otomatis saat Stop — tanpa klik, jadi
-  // izinnya harus sudah ada. Mode lain meminta izin saat "Generate transkrip"
-  // diklik. Firefox tak pernah merekam, jadi tak pernah ditanya.
-  const sttBaseForSave = () => (HAS_AUDIO && source.value === 'audio' ? sttBaseValue() : '');
-  // Tes koneksi mengikuti aturan Simpan: STT hanya diuji di mode Rekam audio.
-  // Di mode caption, field STT terisi default localhost:8080 — mengujinya
-  // memunculkan izin localhost untuk user yang tak memakai STT, dan menolak izin
-  // itu menggagalkan tes chat-nya juga. STT mode caption diuji lewat Generate.
-  const sttBaseForTest = sttBaseForSave;
+  // Endpoint STT yang akan DIPAKAI menurut isi form (bukan yang tersimpan) —
+  // mode api dengan STT Base URL kosong jatuh ke endpoint chat.
+  const formStt = () => ST.sttEndpoint({
+    sttMode: sttModeSel.value, sttBaseUrl: sttBaseValue(), sttApiKey: sttApiKey.value.trim(),
+    baseUrl: normalizedBase(), apiKey: apiKey.value.trim(),
+  });
+  // Izin host STT diminta saat Simpan hanya di mode Rekam audio, satu-satunya
+  // mode yang mentranskrip otomatis saat Stop — tanpa klik, jadi izinnya harus
+  // sudah ada. Mode lain meminta izin saat "Generate transkrip" atau "Tes STT"
+  // diklik. Firefox tak pernah merekam; mode Chrome tak memakai jaringan.
+  const sttBaseForSave = () => (HAS_AUDIO && source.value === 'audio' ? formStt().baseUrl : '');
 
   // GET /models saja: cukup deteksi typo URL / API key kosong-salah tanpa
   // butuh file audio sungguhan. 404/405/501 tetap dianggap OK (warning) —
@@ -719,35 +835,36 @@ async function renderSettings(epoch) {
     return '';
   }
 
-  const test = el('button', null, 'Tes koneksi');
-  test.addEventListener('click', async () => {
-    test.disabled = true;
-    setNote('muted', 'Menguji…');
-    try {
-      const base = normalizedBase();
-      const sttBase = sttBaseForTest();
-      // Kedua origin diminta sekaligus di sini, sebelum testConnection (yang
-      // bisa >5 detik) — request izin kedua setelah round-trip jaringan sudah
-      // lewat batas user activation dan gagal ("must be called during a user
-      // gesture"), yang salah dilaporkan sebagai izin ditolak.
-      await ensureOrigins(sttBase ? [base, sttBase] : [base]);
-      await globalThis.MeetOpenAI.testConnection({
-        apiKey: apiKey.value.trim(),
-        model: model.value.trim() || 'gpt-4o-mini',
-        baseUrl: base,
-      });
-      const sttNote = sttBase ? await probeStt(sttBase, sttApiKey.value.trim()) : '';
-      setNote('ok', `✓ Koneksi OK${sttBase ? ' (chat + STT)' : ''} — URL, API key, dan model valid.${sttNote}`);
-    } catch (e) {
-      setNote('err', '✗ Gagal: ' + (e?.message ?? e));
-    } finally {
-      // finally, bukan setelah catch: apa pun yang dilempar di dalam catch
-      // meninggalkan tombol ini disabled selamanya.
-      test.disabled = false;
+  // Tes per bagian: STT diuji hanya saat diminta, jadi user caption tak pernah
+  // ditanya izin localhost hanya karena menguji API key AI-nya.
+  tester(secStt.body, 'Tes STT', async () => {
+    if (sttModeSel.value === 'chrome') {
+      const lang = speechLang();
+      const st = await MC.availability(lang);
+      refreshPack();
+      if (st === 'unavailable') throw new Error(`STT bawaan Chrome tidak mendukung bahasa ${lang} di Chrome ini.`);
+      if (st !== 'available') throw new Error(MC.packMissing(lang));
+      return `✓ STT bawaan Chrome siap (${lang}).`;
     }
+    const ep = formStt();
+    const base = ep.baseUrl.replace(/\/+$/, '');
+    await ensureOrigins([base]);
+    return `✓ Server STT menjawab.${await probeStt(base, ep.apiKey)}`;
+  });
+  tester(secAi.body, 'Tes AI', async () => {
+    const base = normalizedBase();
+    await ensureOrigins([base]);
+    await globalThis.MeetOpenAI.testConnection({
+      apiKey: apiKey.value.trim(),
+      model: model.value.trim() || 'gpt-4o-mini',
+      baseUrl: base,
+    });
+    return '✓ Koneksi OK — URL, API key, dan model valid.';
   });
 
-  const save = el('button', null, 'Simpan');
+  const note = el('span', 'muted', '');
+  const setNote = (cls, text) => { note.className = cls; note.textContent = ' ' + text; };
+  const save = el('button', 'primary', 'Simpan');
   save.addEventListener('click', async () => {
     // Klik ganda memunculkan dua dialog izin dan dua penulisan settings.
     if (save.disabled) return;
@@ -797,19 +914,21 @@ async function renderSettings(epoch) {
     // fillTemplate tanpa placeholder = prompt TANPA transkrip, dan MoM yang
     // dihasilkan tampak sah padahal karangan. Tetap disimpan, tapi diperingatkan.
     const noPlaceholder = !template.value.includes('{{transcript}}');
+    // Transkrip live mode Chrome mulai tanpa klik (saat Rekam), jadi paket
+    // bahasanya harus sudah terpasang — install() sendiri butuh klik, maka
+    // diingatkan di sini, bukan dipasang diam-diam.
+    const packNeeded = HAS_AUDIO && source.value === 'audio' && sttModeSel.value === 'chrome'
+      && await MC.availability(speechLang()).catch(() => 'unavailable') !== 'available';
     if (warning) setNote('err', `Tersimpan, tapi ${warning} Request bisa gagal.`);
     else if (noPlaceholder) setNote('err', 'Tersimpan, tapi Template MoM tidak memuat {{transcript}} — MoM akan dibuat tanpa transkrip.');
+    else if (packNeeded) setNote('err', `Tersimpan, tapi ${MC.packMissing(speechLang())}`);
     else setNote('ok', 'Tersimpan.');
   }
-
-  const actions = el('div', 'actions');
-  actions.append(test, save, note);
-  view.append(actions);
 
   // Backup data TEKS (riwayat+MoM+settings) ke satu zip, dan import-nya. Satu-
   // satunya jalur selamat data melewati uninstall. Rekaman tidak ikut — lihat
   // exportBackup di lib/backup.js.
-  view.append(el('h3', null, 'Backup'));
+  secBackup.hint('transkrip, MoM, Settings');
   const bnote = el('span', 'muted', '');
   const setBnote = (cls, text) => { bnote.className = cls; bnote.textContent = ' ' + text; };
   const exportBtn = el('button', null, 'Export backup (.zip)');
@@ -879,13 +998,18 @@ async function renderSettings(epoch) {
   });
   const backupRow = el('div', 'actions');
   backupRow.append(exportBtn, importBtn, importInput, bnote);
-  view.append(backupRow);
-  view.append(el('div', 'muted',
+  secBackup.body.append(backupRow, el('div', 'muted',
     'Backup berisi transkrip, MoM, dan Settings — bukan file rekaman. Audio & '
     + 'video tidak ikut karena bisa ratusan MB per rekaman. Unduh sendiri dari '
     + 'entri Riwayat → Unduh. Yang tersimpan hanya 5 rekaman terakhir; lebih '
     + 'tua dari itu terhapus saat rekaman baru mulai. Import backup juga MENGHAPUS '
     + 'rekaman yang tersimpan saat itu.'));
+
+  // Satu Simpan untuk semua bagian, di footer panel (di luar area gulir): tak
+  // perlu menggulir ke ujung Settings setelah mengubah satu field di atas.
+  const saveBar = el('div', 'savebar');
+  saveBar.append(save, note);
+  footer.replaceChildren(saveBar);
 }
 
 chrome.storage.onChanged.addListener((c, area) => {

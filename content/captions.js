@@ -1,6 +1,8 @@
-// content/captions.js — observe caption Meet, kirim segmen + status ke service worker.
+// content/captions.js — observe caption rapat, kirim segmen + status ke service worker.
+// Platform-nya dari globalThis.CaptionSource: Meet (content/selectors.js) atau
+// Zoom web client (content/zoom.js) — dua-duanya dimuat sebelum file ini.
 (() => {
-  const S = globalThis.MeetSelectors;
+  const P = globalThis.CaptionSource;
   const SESS = globalThis.MeetSession;
 
   let sourceMode = 'caption';
@@ -66,12 +68,22 @@
   const dirty = new Map();        // id → segmen yang berubah sejak flush terakhir
   let observer = null;
   let observedRegion = null;
+  // Percobaan menyalakan CC di sesi ini. Dihentikan begitu caption pernah
+  // terlihat (ccSeen): CC yang dimatikan user di tengah rapat tak dinyalakan lagi.
   let ccAttempts = 0;
+  let ccSeen = false;
+  // Tick in-call di sesi ini. Percobaan pertama menunggu tick kedua: `c` yang
+  // dikirim tepat saat bar kontrol Meet muncul dibuang, dan kalau status
+  // tombolnya tak terbaca, percobaan pertama itu satu-satunya.
+  let inCallTicks = 0;
 
   let sess = { ...SESS.INITIAL };
 
   function openSession() {
     ccAttempts = 0;
+    ccSeen = false;
+    inCallTicks = 0;
+    P.onSessionOpen();
     // Semua state per-meeting dibuang bersama. blockIds ikut: element caption
     // yang selamat melewati pergantian ruang akan mempertahankan id lamanya
     // sementara firstSeen-nya sudah hilang, jadi segmen itu dapat timestamp
@@ -119,15 +131,15 @@
     port = null;
   }
 
+  // key = objek yang mewakili satu ucapan (Meet: elemen block; Zoom: state
+  // gulungan barisnya) → satu id segmen.
   function scan(region) {
-    for (const block of S.captionBlocks(region)) {
-      if (!block) continue;
-      let id = blockIds.get(block);
-      if (!id) { id = `${sessionTag}:${nextId++}`; blockIds.set(block, id); }
-      const text = S.blockText(block);
+    for (const { key, speaker, text } of P.readCaptions(region)) {
+      let id = blockIds.get(key);
+      if (!id) { id = `${sessionTag}:${nextId++}`; blockIds.set(key, id); }
       if (!text) continue;
       if (!firstSeen.has(id)) firstSeen.set(id, Date.now());
-      dirty.set(id, { id, speaker: S.blockSpeaker(block), text, t: firstSeen.get(id) });
+      dirty.set(id, { id, speaker, text, t: firstSeen.get(id) });
     }
   }
 
@@ -139,19 +151,19 @@
     // selamanya di script yang sudah yatim.
     if (!chrome.runtime?.id) { stopAll(); return; }
 
-    const inCall = S.inCall();
+    const inCall = P.inCall();
     const prevId = sess.curId;
     const prevJoined = sess.sawInCall;
     // URL dibaca tiap tick, bukan sekali saat load: Meet adalah SPA — landing →
     // lobby → in-call → ruang lain semuanya lewat History API di satu dokumen,
     // jadi content script tidak pernah di-inject ulang. Id yang beku membuat
     // caption ruang baru tertulis ke record ruang lama.
-    sess = SESS.step(sess, { id: SESS.meetingIdFrom(location.pathname), inCall });
+    sess = SESS.step(sess, { id: P.meetingId(), inCall });
     if (sess.close) closeSession(prevId, prevJoined);
     if (sess.open) openSession();
     if (!sess.report) return;
 
-    const region = S.captionsRegion();
+    const region = P.captionsRegion();
     if (region && region !== observedRegion) {
       observer?.disconnect();
       observer = new MutationObserver(() => scan(region));
@@ -163,12 +175,23 @@
       observer = null;
       observedRegion = null;
     }
-    // Mode audio tidak memaksa CC menyala. Konsekuensinya: kalau selector
-    // inCall() rusak, auto-CC juga tak pernah jalan — jadi transkrip caption
-    // hanya "tetap jalan" kalau user menyalakan CC sendiri.
-    if (sourceMode !== 'audio' && !region && inCall && !S.ccEnabled() && ccAttempts < 3) {
-      S.ccButton()?.click(); // coba nyalakan CC otomatis
-      ccAttempts++;
+    // Mode audio (Meet) tidak memaksa CC menyala. Konsekuensinya: kalau
+    // selector inCall() rusak, auto-CC juga tak pernah jalan — jadi transkrip
+    // caption hanya "tetap jalan" kalau user menyalakan CC sendiri.
+    if (region) ccSeen = true;
+    if (inCall) inCallTicks++;
+    const wantCc = !P.followsSourceSetting || sourceMode !== 'audio';
+    if (wantCc && !region && inCall && inCallTicks >= 2 && !ccSeen && ccAttempts < P.maxCcTries) {
+      // Satu percobaan per tick (2 detik) — cukup jeda untuk melihat hasilnya.
+      // Diulang hanya kalau status CC pasti mati, atau platform-nya aman
+      // diulang (retryUnknownCc). Toggle `c` Meet tidak: menekannya lagi saat
+      // status tak terbaca bisa mematikan caption yang sudah nyala.
+      const state = P.ccState();
+      if (state === true) ccSeen = true;
+      else if (state === false || P.retryUnknownCc || ccAttempts === 0) {
+        P.enableCaptions(ccAttempts);
+        ccAttempts++;
+      }
     }
     post({ type: 'status', meetingId: sess.curId, inCall, captionsOn: !!region });
   }
@@ -179,7 +202,7 @@
   // caption dan mengurutkan gabungannya per timestamp.
   flushTimer = setInterval(() => {
     if (!sess.report || !dirty.size) return;
-    const sent = post({ type: 'segments', meetingId: sess.curId, title: S.meetingTitle(), segs: [...dirty.values()] });
+    const sent = post({ type: 'segments', meetingId: sess.curId, title: P.meetingTitle(), segs: [...dirty.values()] });
     if (sent) dirty.clear();
   }, 500);
 

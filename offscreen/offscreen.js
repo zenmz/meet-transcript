@@ -10,6 +10,7 @@ let recorder = null;
 let videoRecorder = null;
 let rotateTimer = null;
 let silenceTimer = null;
+let live = null;       // MeetChromeStt.listen selama rekaman (STT bawaan Chrome), atau null
 let chunkBlobs = [];   // Blob standalone per chunk
 let pendingSaves = []; // appendChunk yang belum selesai (ditunggu sebelum stop)
 let cfg = null;        // {baseUrl, apiKey, sttMode, sttModel, sttLanguage, chunkMs, baseTime, meetingId, transcribe}
@@ -161,6 +162,8 @@ async function start(msg) {
   stream?.getTracks().forEach((t) => t.stop());
   micStream?.getTracks().forEach((t) => t.stop());
   micStream = null; mixNode = null; recStream = null;
+  live?.stop(0, 0);
+  live = null;
   await audioCtx?.close().catch(() => {});
   cfg = msg;
   chunkBlobs = [];
@@ -203,6 +206,19 @@ async function start(msg) {
   recStream = dest.stream;
   if (audioCtx.state === 'suspended') await audioCtx.resume(); // tanpa ini tab bisa senyap
   watchSilence(mixNode);
+  // STT bawaan Chrome hanya bisa mendengarkan audio yang sedang mengalir, jadi
+  // rekaman yang ditranskrip otomatis ditranskrip SAMBIL direkam — saat Stop
+  // hasilnya sudah ada. Campuran (tab + mic) yang didengarkan, sama dengan yang
+  // direkam. Kegagalan (paket bahasa belum terpasang) diberitahukan saat itu
+  // juga, bukan baru ketahuan setelah rapat selesai.
+  if (msg.transcribe && msg.sttMode === 'chrome') {
+    const MC = globalThis.MeetChromeStt;
+    live = MC.listen(recStream.getAudioTracks()[0],
+      { lang: MC.speechLang(msg.sttLanguage), clock: () => Date.now() - msg.baseTime });
+    live.failed.then((err) => toSW({ type: 'audio-warn', meetingId: msg.meetingId,
+      error: `Transkrip live berhenti: ${err} Rekaman jalan terus; setelah diperbaiki, `
+        + 'transkrip lewat Riwayat → Transkrip ulang.' }));
+  }
   // Tidak di-await: getUserMedia yang menunggu prompt tak boleh menahan
   // start() (SW menunggu balasannya) — mic masuk begitu tersedia.
   if (msg.mic) joinMic();
@@ -224,8 +240,13 @@ async function start(msg) {
   rotateTimer = setInterval(rotateChunk, msg.chunkMs);
 }
 
-// Satu chunk → {segments}, upload ke endpoint OpenAI-compatible.
+// Satu chunk → {segments}: diputar ulang ke STT bawaan Chrome (waktu nyata),
+// atau di-upload ke endpoint OpenAI-compatible.
 function transcribeOne(blob, c) {
+  if (c.sttMode === 'chrome') {
+    const MC = globalThis.MeetChromeStt;
+    return MC.transcribeBlob(blob, MC.speechLang(c.sttLanguage));
+  }
   return globalThis.MeetOpenAI.transcribeAudio({
     blob, baseUrl: c.baseUrl, apiKey: c.apiKey,
     model: c.sttModel, language: c.sttLanguage,
@@ -251,26 +272,32 @@ async function transcribeChunks(blobs, c, replace) {
     // hidup di sini — mergeSttChunks meringkasnya jadi "[transkrip gagal]".
     // Tanpa ringkasan ini transkrip yang seluruhnya gagal tampil seperti sukses.
     const errs = results.filter((r) => r?.error).map((r) => r.error);
-    const errSummary = errs.length ? `${errs.length}/${blobs.length} potongan gagal ditranskrip: ${errs[0]}` : null;
-    // Transkrip ulang yang GAGAL TOTAL tidak boleh menulis apa pun: hasilnya
-    // adalah baris "[transkrip gagal]" per potongan — tidak kosong, jadi ia lolos
-    // semua penjaga di hilir dan menimpa transkrip lama yang justru masih bagus.
-    // Rekaman baru tidak kena aturan ini: di sana tak ada yang bisa hilang, dan
-    // penanda gagal itu justru memberi tahu di menit mana audionya ada.
-    // Syaratnya ADA TEKS, bukan sekadar "ada potongan yang tidak error": potongan
-    // sunyi menghasilkan {segments:[]} yang bukan error, jadi kombinasi
-    // sunyi + endpoint mati tetap lolos dan menimpa transkrip lama dengan baris
-    // "[transkrip gagal]" saja.
-    if (replace && !results.some((r) => r && !r.error && r.segments?.length)) {
-      throw new Error('Transkrip tidak menghasilkan teks — transkrip yang ada tidak diubah.'
-        + (errs.length ? ` Error STT: ${errs[0]}` : ' Cek endpoint/model STT di Settings.'));
-    }
-    const segments = globalThis.MeetStt.mergeSttChunks(results, c.chunkMs, c.baseTime, c.indices);
-    toSW({ type: 'audio-transcript', meetingId: c.meetingId, segments, baseTime: c.baseTime,
-      replace: !!replace, legacy: !!c.legacy, error: errSummary });
+    sendTranscript(results, c, replace,
+      errs.length ? `${errs.length}/${blobs.length} potongan gagal ditranskrip: ${errs[0]}` : null);
   } finally {
     sttRunning = false;
   }
+}
+
+// Hasil per potongan → audio-transcript ke SW. errSummary = keluhan yang tampil
+// di panel di samping transkripnya.
+function sendTranscript(results, c, replace, errSummary) {
+  // Transkrip ulang yang GAGAL TOTAL tidak boleh menulis apa pun: hasilnya
+  // adalah baris "[transkrip gagal]" per potongan — tidak kosong, jadi ia lolos
+  // semua penjaga di hilir dan menimpa transkrip lama yang justru masih bagus.
+  // Rekaman baru tidak kena aturan ini: di sana tak ada yang bisa hilang, dan
+  // penanda gagal itu justru memberi tahu di menit mana audionya ada.
+  // Syaratnya ADA TEKS, bukan sekadar "ada potongan yang tidak error": potongan
+  // sunyi menghasilkan {segments:[]} yang bukan error, jadi kombinasi
+  // sunyi + endpoint mati tetap lolos dan menimpa transkrip lama dengan baris
+  // "[transkrip gagal]" saja.
+  if (replace && !results.some((r) => r && !r.error && r.segments?.length)) {
+    throw new Error('Transkrip tidak menghasilkan teks — transkrip yang ada tidak diubah.'
+      + (errSummary ? ` ${errSummary}` : ' Cek setelan STT di Settings.'));
+  }
+  const segments = globalThis.MeetStt.mergeSttChunks(results, c.chunkMs, c.baseTime, c.indices);
+  toSW({ type: 'audio-transcript', meetingId: c.meetingId, segments, baseTime: c.baseTime,
+    replace: !!replace, legacy: !!c.legacy, error: errSummary });
 }
 
 async function stopAndTranscribe() {
@@ -315,6 +342,10 @@ async function stopAndTranscribe() {
     // rekaman yang utuh, bukan kurang satu chunk.
     await Promise.all(pendingSaves);
     pendingSaves = [];
+    // Transkrip live ditutup SEBELUM track-nya mati: ucapan terakhir baru jadi
+    // final setelah stop(), dan context yang ditutup lebih dulu memotongnya.
+    const liveResult = live ? await live.stop() : null;
+    live = null;
     stream?.getTracks().forEach((t) => t.stop());
     micStream?.getTracks().forEach((t) => t.stop());
     // Dinolkan SEBELUM await close(): joinMic yang baru resolve di sela await
@@ -335,6 +366,15 @@ async function stopAndTranscribe() {
     }
     const blobs = chunkBlobs;
     chunkBlobs = [];
+    if (liveResult) {
+      // Satu "potongan" sepanjang rapat: start segmennya sudah relatif ke
+      // baseTime. Teks yang sempat tertangkap tetap disimpan walau engine-nya
+      // berhenti di tengah — keluhannya ikut tampil di panel.
+      const { segments, error } = liveResult;
+      sendTranscript([segments.length || !error ? { segments } : { error }],
+        cfg, false, error ? `Transkrip live gagal: ${error}` : null);
+      return;
+    }
     await transcribeChunks(blobs, cfg, false);
   } finally {
     busy = false;

@@ -40,22 +40,32 @@
     return [...region.children].filter((c) => c.querySelector('img'));
   }
 
+  // Teks elemen tanpa elemen UI: tombol (region caption UI 2026-12 memuat
+  // tombol "Summarize captions") dan ikon Google Symbols aria-hidden yang
+  // ligaturnya berupa teks ("summarize_auto_2", "close") — tanpa ini keduanya
+  // tersimpan sebagai ucapan / nama pembicara.
+  const UI_NOISE = 'img, button, i, [role="button"], [aria-hidden="true"]';
+  function plainText(el) {
+    if (!el.querySelector(UI_NOISE)) return el.textContent.trim();
+    const clone = el.cloneNode(true);
+    clone.querySelectorAll(UI_NOISE).forEach((n) => n.remove());
+    return clone.textContent.trim();
+  }
+
   function blockSpeaker(block) {
     const el = q(['.NWpY1d', '.KcIKyf', '.zs7s8d'], block);
-    if (el) return el.textContent.trim();
+    if (el) return plainText(el);
     // Fallback struktural: sibling setelah avatar = nama.
     const img = block.querySelector('img');
     const sib = img && img.nextElementSibling;
-    return (sib && sib.textContent.trim()) || 'Unknown';
+    return (sib && plainText(sib)) || 'Unknown';
   }
 
   function blockText(block) {
     const el = q(['.ygicle', 'div[jsname="tgaKEf"]'], block);
-    if (el) return el.textContent.trim();
-    // Fallback: teks block minus header (avatar+nama) & elemen UI (tombol/ikon).
-    const clone = block.cloneNode(true);
-    clone.querySelectorAll('img, button, i').forEach((n) => n.remove());
-    return clone.textContent.replace(blockSpeaker(block), '').trim();
+    if (el) return plainText(el);
+    // Fallback: teks block minus header (avatar+nama) & elemen UI.
+    return plainText(block).replace(blockSpeaker(block), '').trim();
   }
 
   // Pemilih bahasa caption. Ada DI DALAM region caption (diverifikasi di DOM
@@ -92,17 +102,64 @@
     return hits[0]?.[0] ?? null;
   }
 
+  // Tombol CC di bar kontrol. UI 2026-12: "Captions and translation" membuka
+  // panel (aria-haspopup="dialog"); "Turn on captions" ada di DALAM panel dan
+  // labelnya tak pernah berganti walau caption sudah nyala. UI lama: tombol
+  // toggle langsung yang labelnya berganti "Turn on/off captions".
+  // Yang generik dibatasi ke luar dialog & region caption: querySelector
+  // memilih yang pertama di DOM, dan tombol "Turn on captions" di panel atau
+  // "Summarize captions" di region bisa mendahului tombol bar kontrol.
   function ccButton() {
     return q([
+      'button[aria-label="Captions and translation" i]',
+      'button[aria-label^="Teks dan terjemahan" i]',
       'button[jsname="r8qRAd"]',
-      'button[aria-label*="caption" i]',
-      'button[aria-label*="teks" i]',
+      'button[aria-label*="caption" i]:not([role="dialog"] *):not([aria-label*="summar" i])',
+      'button[aria-label*="teks" i]:not([role="dialog"] *):not([aria-label*="ringkas" i])',
     ]);
   }
 
-  function ccEnabled() {
+  // true/false = status CC terbaca dari tombolnya; null = tak bisa dipastikan
+  // (tombol tak ketemu / tak punya penanda). captions.js hanya mengulang
+  // percobaan menyalakan CC kalau hasilnya pasti false: shortcut `c` adalah
+  // toggle, menekannya lagi saat status tak diketahui bisa MEMATIKAN caption.
+  function ccState() {
     const b = ccButton();
-    return !!b && b.getAttribute('aria-pressed') === 'true';
+    if (!b) return null;
+    const pressed = b.getAttribute('aria-pressed');
+    if (pressed === 'true') return true;
+    if (pressed === 'false') return false;
+    const label = b.getAttribute('aria-label') || '';
+    if (/turn off|hide|matikan|nonaktifkan|sembunyikan/i.test(label)) return true;
+    if (/turn on|show|aktifkan|tampilkan/i.test(label)) return false;
+    return null;
+  }
+
+  // Menyalakan CC, satu langkah per panggilan (attempt = percobaan ke-n).
+  // Tiga percobaan pertama shortcut `c` Meet: sama di UI lama dan baru, tak
+  // bergantung label tombol (UI 2026-12 menyembunyikan toggle-nya di balik
+  // panel), dan yang pertama sering terbuang karena Meet belum menerima
+  // shortcut sesaat setelah masuk call. Shortcut bisa dimatikan user di
+  // setelan Meet, jadi sesudahnya jatuh ke tombol: toggle lama diklik
+  // langsung; UI panel dibuka dulu, lalu "Turn on captions" di dalamnya
+  // diklik pada percobaan berikutnya.
+  const CC_KEY_TRIES = 3;
+  function enableCaptions(attempt = 0) {
+    if (attempt < CC_KEY_TRIES) {
+      const opts = { key: 'c', code: 'KeyC', keyCode: 67, which: 67, bubbles: true, cancelable: true };
+      (document.body ?? document).dispatchEvent(new KeyboardEvent('keydown', opts));
+      (document.body ?? document).dispatchEvent(new KeyboardEvent('keyup', opts));
+      return;
+    }
+    const b = ccButton();
+    if (!b) return;
+    if (b.getAttribute('aria-haspopup') !== 'dialog') { b.click(); return; }
+    const turnOn = q([
+      '[role="dialog"] button[aria-label*="turn on captions" i]',
+      '[role="dialog"] button[aria-label*="aktifkan teks" i]',
+    ]);
+    if (turnOn) turnOn.click();
+    else if (b.getAttribute('aria-expanded') !== 'true') b.click();
   }
 
   function inCall() {
@@ -130,7 +187,27 @@
 
   globalThis.MeetSelectors = {
     captionsRegion, captionBlocks, blockSpeaker, blockText,
-    ccButton, ccEnabled, inCall, meetingTitle, CAPTION_REGION,
+    ccState, enableCaptions, inCall, meetingTitle, CAPTION_REGION,
     langCombobox, langOption, LANG_PATTERN,
+  };
+
+  // Sumber caption untuk content/captions.js (Zoom: content/zoom.js).
+  // session.js dimuat sesudah file ini, jadi MeetSession dibaca saat dipanggil.
+  globalThis.CaptionSource = {
+    meetingId: () => globalThis.MeetSession.meetingIdFrom(location.pathname),
+    inCall,
+    captionsRegion,
+    // Satu block Meet = satu giliran bicara yang elemennya stabil: elemen itu
+    // sendiri kunci segmennya.
+    readCaptions: (region) => captionBlocks(region).filter(Boolean)
+      .map((b) => ({ key: b, speaker: blockSpeaker(b), text: blockText(b) })),
+    ccState,
+    // `c` adalah toggle: status yang tak terbaca hanya mendapat satu percobaan.
+    retryUnknownCc: false,
+    enableCaptions,
+    maxCcTries: 6,
+    followsSourceSetting: true,
+    meetingTitle,
+    onSessionOpen() {},
   };
 })();

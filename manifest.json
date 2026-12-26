@@ -24,6 +24,12 @@
       "matches": ["https://meet.google.com/*"],
       "js": ["content/selectors.js", "content/session.js", "content/captions.js", "content/captionhide.js", "content/captionlang.js"],
       "run_at": "document_idle"
+    },
+    {
+      "matches": ["https://*.zoom.us/wc/*"],
+      "js": ["content/session.js", "content/zoomtext.js", "content/zoom.js", "content/captions.js"],
+      "all_frames": true,
+      "run_at": "document_idle"
     }
   ],
   "side_panel": { "default_path": "panel/panel.html" },
