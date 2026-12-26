@@ -62,5 +62,27 @@
 
   const fullText = (state) => [state.before, state.shown].filter(Boolean).join(' ');
 
-  globalThis.MeetZoomText = { meetingIdFrom, roll, fullText };
+  // settings.captionLang → cara mengenali bahasa itu di UI Zoom: nama di daftar
+  // bahasa (UI Inggris "Indonesian"/"English", UI Indonesia "Bahasa
+  // Indonesia"/"Inggris") dan kode pendek yang Zoom tulis di menu gear caption
+  // ("ID", "EN"). Kode tak dikenal → Indonesia, sama dengan bawaan Settings.
+  const LANGS = {
+    id: { re: /^(bahasa\s+)?indonesian?\b/i, short: 'ID' },
+    en: { re: /^(english|inggris)\b/i, short: 'EN' },
+  };
+  const lang = (code) => LANGS[code] ?? LANGS.id;
+
+  // Indeks label yang cocok, terpendek menang ("English" mengalahkan
+  // "English (UK)"); -1 kalau tak ada — jangan pernah memilih sembarang opsi.
+  function pickLabel(labels, re) {
+    let best = -1;
+    let bestLen = Infinity;
+    labels.forEach((l, i) => {
+      const t = String(l ?? '').trim();
+      if (re.test(t) && t.length < bestLen) { best = i; bestLen = t.length; }
+    });
+    return best;
+  }
+
+  globalThis.MeetZoomText = { meetingIdFrom, roll, fullText, lang, pickLabel };
 })();

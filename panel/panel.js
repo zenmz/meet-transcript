@@ -100,9 +100,12 @@ chrome.runtime.onMessage.addListener((msg) => {
   // Dibuka dari popup selagi panel ini SUDAH terbuka: tak ada init kedua yang
   // membaca get-active, jadi perpindahannya datang sebagai pesan.
   if (msg.type === 'open-panel-tab') {
+    chrome.runtime.sendMessage({ type: 'panel-tab-consumed' }).catch(() => {});
+    // Gear popup saat panel SUDAH di Settings: jangan gambar ulang — itu
+    // membuang editan yang belum disimpan (aturan yang sama dengan tab nav).
+    if (msg.tab === 'settings' && tab === 'settings') return;
     selectTab(msg.tab);
     if (msg.id) viewingId = msg.id;
-    chrome.runtime.sendMessage({ type: 'panel-tab-consumed' }).catch(() => {});
     render();
     return;
   }
@@ -614,7 +617,7 @@ async function renderSettings(epoch) {
   const hideBox = Object.assign(document.createElement('input'),
     { type: 'checkbox', checked: settings.hideCaptions !== false });
   const hideLabel = el('label');
-  hideLabel.append(hideBox, 'Sembunyikan caption di layar Meet (transkrip tetap jalan)');
+  hideLabel.append(hideBox, 'Sembunyikan caption di layar Meet & Zoom (transkrip tetap jalan)');
   hideLabel.className = 'check';
   // Ditulis LANGSUNG saat diubah, tak menunggu Simpan: jalur Simpan bisa
   // ditolak karena URL LLM yang salah — soal yang tak ada hubungannya dengan
@@ -632,14 +635,15 @@ async function renderSettings(epoch) {
   // terjangkau sama sekali di Firefox — popup yang memegangnya di Chrome tidak
   // ada di sana (ikon Firefox membuka sidebar, dan tak ada tabCapture yang
   // membuat popup itu perlu).
-  const captionLang = field(secMeet.body, 'Bahasa caption Meet',
+  const captionLang = field(secMeet.body, 'Bahasa caption (Meet & Zoom)',
     optionsOf(document.createElement('select'), [['id', 'Indonesia'], ['en', 'English']]));
   captionLang.value = settings.captionLang ?? 'id';
   secMeet.body.append(hideRow);
   secMeet.body.append(el('div', 'muted',
     'Caption: CC Meet wajib menyala selama rapat. Rekam audio: transkrip dibuat dari '
-    + 'rekaman lewat STT di bagian Transkrip audio. Rekaman Teams, Webex, Slack, Discord, '
-    + 'dan Zoom selalu disimpan tanpa transkrip — buat lewat Riwayat → Generate transkrip.'));
+    + 'rekaman lewat STT di bagian Transkrip audio. Caption Zoom web selalu ditangkap, '
+    + 'dengan bahasa bicara rapat disetel ke bahasa di atas. Rekaman Teams, Webex, Slack, '
+    + 'Discord, dan Zoom disimpan tanpa transkrip audio — buat lewat Riwayat → Generate transkrip.'));
   // Ditulis langsung saat diubah, alasan yang sama dengan hideCaptions di atas.
   captionLang.addEventListener('change', async () => {
     const cur = (await chrome.storage.local.get('settings')).settings ?? {};

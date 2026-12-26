@@ -207,6 +207,10 @@
     enableCaptions,
     maxCcTries: 6,
     followsSourceSetting: true,
+    // content/captionhide.js. CAPTION_REGION ditulis untuk q() (cocok pertama
+    // menang); sebagai CSS semuanya berlaku sekaligus — aman karena style-nya
+    // hanya terpasang selama in-call.
+    hideSelectors: CAPTION_REGION,
     meetingTitle,
     onSessionOpen() {},
   };

@@ -2,7 +2,24 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 await import('../content/zoomtext.js'); // classic script: set globalThis.MeetZoomText
-const { meetingIdFrom, roll, fullText } = globalThis.MeetZoomText;
+const { meetingIdFrom, roll, fullText, lang, pickLabel } = globalThis.MeetZoomText;
+
+test('lang: nama bahasa Zoom (UI Inggris & Indonesia) dan kode menu gear', () => {
+  assert.equal(lang('id').short, 'ID');
+  assert.equal(lang('en').short, 'EN');
+  assert.equal(lang(undefined).short, 'ID'); // settings kosong = bawaan Indonesia
+  assert.ok(lang('id').re.test('Indonesian'));
+  assert.ok(lang('id').re.test('Bahasa Indonesia'));
+  assert.ok(!lang('id').re.test('Malay'));
+  assert.ok(lang('en').re.test('Inggris'));
+});
+
+test('pickLabel: terpendek yang cocok, -1 kalau tak ada', () => {
+  const opts = ['English (UK)', 'Indonesian', 'English', 'Javanese (Indonesia)'];
+  assert.equal(pickLabel(opts, lang('en').re), 2);
+  assert.equal(pickLabel(opts, lang('id').re), 1);
+  assert.equal(pickLabel(['English', 'Malay'], lang('id').re), -1);
+});
 
 // Mengalirkan rangkaian teks yang tampil di SATU baris overlay, seperti
 // content/zoom.js: ucapan baru menutup segmen lama.

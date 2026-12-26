@@ -12,6 +12,13 @@
     header { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-bottom: 1px solid #ddd; }
     header img { width: 20px; height: 20px; }
     header b { font-weight: 600; }
+    /* Gear Settings: lurus dengan judul, menempel di tepi kanan. */
+    header button { margin-left: auto; display: flex; padding: 4px; border: 0; border-radius: 6px;
+      background: none; cursor: pointer; }
+    header button:hover { background: #f1f3f4; }
+    header button:focus-visible { outline: 2px solid #1a73e8; outline-offset: -2px; }
+    header svg { width: 18px; height: 18px; fill: none; stroke: #5f6368;
+      stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 
     .rows { padding: 4px; }
     /* Baris menu, bukan tombol: tanpa border & latar, selebar popup, caret di
@@ -61,6 +68,7 @@
   <header>
     <img src="../icons/icon48.png" alt="">
     <b>Meet Transcript</b>
+    <button id="settings" type="button" title="Pengaturan" aria-label="Pengaturan"></button>
   </header>
   <div class="rows" id="view"></div>
   <script src="../lib/ui.js"></script>

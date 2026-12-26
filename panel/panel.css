@@ -1,8 +1,11 @@
 /* Tiga baris tetap: nav, isi yang bisa digulir, footer (bar Simpan di
    Settings). Footer DI LUAR area gulir — bar sticky di dalamnya dulu menutupi
-   isi kartu dan tampak melayang di tengah panel. */
-html, body { height: 100%; }
-body { font: 13px/1.5 system-ui, sans-serif; margin: 0; color: #1a1a1a; display: flex; flex-direction: column; }
+   isi kartu dan tampak melayang di tengah panel. Hanya untuk panel
+   (html.panel): popup ikut memuat file ini, dan tinggi 100% di sana membuat
+   Chrome menahan tinggi popup sebelumnya — sisa ruang kosong di bawah menu. */
+html.panel, html.panel body { height: 100%; }
+html.panel body { display: flex; flex-direction: column; }
+body { font: 13px/1.5 system-ui, sans-serif; margin: 0; color: #1a1a1a; }
 nav { display: flex; flex: none; border-bottom: 1px solid #ddd; background: #fff; }
 nav button { flex: 1; padding: 8px; border: 0; background: none; cursor: pointer; border-bottom: 2px solid transparent; }
 nav button.active { font-weight: 600; border-bottom-color: #1a73e8; }

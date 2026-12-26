@@ -1,21 +1,23 @@
-// content/captionhide.js — sembunyikan caption Meet dari layar (bawaan ON;
-// checkbox Settings `hideCaptions` mematikannya) TANPA mematikan CC: container
+// content/captionhide.js — sembunyikan caption Meet & Zoom dari layar (bawaan
+// ON; checkbox Settings `hideCaptions` mematikannya) TANPA mematikan CC: container
 // caption diberi `display: none`, DOM-nya tetap hidup dan terus bermutasi
 // (rendering tidak memengaruhi MutationObserver), jadi observer di captions.js
 // tetap mengisi transkrip. display:none, BUKAN visibility:hidden: Meet mengukur
 // tinggi container caption untuk menata tile video — visibility:hidden
 // menyisakan ruang kosong seukuran caption, display:none membuat tingginya 0
 // sehingga tata letaknya sama seperti CC mati (diverifikasi user 2026-09-09).
+// Selector & inCall datang dari CaptionSource platformnya (content/selectors.js
+// untuk Meet, content/zoom.js untuk Zoom) — keduanya dimuat sebelum file ini.
 (() => {
-  const S = globalThis.MeetSelectors;
+  const P = globalThis.CaptionSource;
   const style = document.createElement('style');
-  style.textContent = S.CAPTION_REGION.join(', ') + ' { display: none !important; }';
+  style.textContent = P.hideSelectors.join(', ') + ' { display: none !important; }';
   let on = true; // undefined / settings lama → bawaan sembunyikan
 
   // Style hanya terpasang saat DALAM call. Di landing/lobby tak ada caption,
-  // dan CAPTION_REGION ditulis untuk q() (cocok pertama menang) — sebagai CSS
-  // keempat selector berlaku sekaligus, jadi fallback aria/class lama tak
-  // perlu diberi kesempatan salah sasaran di halaman yang tak relevan.
+  // dan selector Meet ditulis untuk q() (cocok pertama menang) — sebagai CSS
+  // semuanya berlaku sekaligus, jadi fallback aria/class lama tak perlu diberi
+  // kesempatan salah sasaran di halaman yang tak relevan.
   // Dilepas hanya setelah 2 tick (≈4 detik) berturut-turut di luar call: tombol
   // keluar berkedip saat Meet menukar layout (lihat session.js LEAVE_TICKS), dan
   // melepasnya di kedipan itu memunculkan caption + menata ulang tile sekejap —
@@ -24,7 +26,7 @@
   // tick = dipanggil timer 2 detik. Panggilan dari perubahan settings tak ikut
   // menghitung kedipan: ia hanya melepas style kalau user mematikan opsinya.
   const sync = (tick = false) => {
-    if (on && S.inCall()) {
+    if (on && P.inCall()) {
       goneTicks = 0;
       if (!style.isConnected) document.documentElement.append(style);
     } else if (!on || (tick && ++goneTicks >= 2)) {

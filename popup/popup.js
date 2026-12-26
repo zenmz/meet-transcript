@@ -39,6 +39,11 @@ const ICON = {
   rekam: () => icon(['M12 6a6 6 0 110 12 6 6 0 010-12z'], 'solid'),
   stop: () => icon(['M7.5 7.5h9v9h-9z'], 'solid'),
   detail: () => icon(['M4 5h16v14H4z', 'M14 5v14']),
+  // Gear (Lucide "settings", ISC).
+  settings: () => icon([
+    'M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z',
+    'M9 12a3 3 0 1 0 6 0 3 3 0 1 0-6 0',
+  ]),
   riwayat: () => icon(['M3.5 12a8.5 8.5 0 1 0 17 0 8.5 8.5 0 1 0-17 0', 'M12 7.5V12l3 2']),
   mic: () => icon([
     'M12 4a2.5 2.5 0 0 1 2.5 2.5v4.5a2.5 2.5 0 0 1-5 0V6.5A2.5 2.5 0 0 1 12 4z',
@@ -83,6 +88,11 @@ function openPanel(panelTab, meetingId) {
   if (tabId != null) chrome.sidePanel?.open({ tabId }).catch(() => {});
   window.close();
 }
+
+// Gear di header: panel langsung di tab Settings.
+const settingsBtn = document.getElementById('settings');
+settingsBtn.append(ICON.settings());
+settingsBtn.addEventListener('click', () => openPanel('settings'));
 
 // Judul meeting terbaru di dropdown Riwayat. 8, bukan semua: satu record berisi
 // SELURUH segmen transkripnya, jadi membaca daftar panjang berarti menarik
