@@ -4,7 +4,7 @@
   <img src="icons/icon128.png" width="112" alt="Meet Transcript">
 </p>
 
-**Ekstensi Chrome untuk Transkripsi Google Meet, Rekaman Meeting Web (Teams, Webex, Slack, Discord, Zoom) & Pembuatan Notulen (MoM) Otomatis**
+**Ekstensi Chrome & Firefox untuk Transkripsi Google Meet & Zoom Web, Rekaman Meeting Web (Teams, Webex, Slack, Discord, Zoom) & Pembuatan Notulen (MoM) Otomatis**
 
 ---
 
@@ -16,7 +16,7 @@ Seluruh data rapat disimpan secara lokal di peramban (*browser*) Anda. Tanpa ser
 
 ## ✨ Fitur Utama
 
-* **Popup Aksi Cepat:** Klik ikon ekstensi membuka popup ringkas — **Rekam** (audio / audio + video), **Mikrofon** (centang on/off), **Bahasa caption** (Indonesia / English), **Tampilkan detail** (membuka side panel), dan **Riwayat meet** yang membuka rapat pilihan langsung di halaman detailnya.
+* **Popup Aksi Cepat:** Klik ikon ekstensi membuka popup ringkas — **Rekam** (audio / audio + video), **Mikrofon** (centang on/off), **Bahasa caption** (Indonesia / English), **Tampilkan detail** (membuka side panel), dan **Riwayat meet** yang membuka rapat pilihan langsung di halaman detailnya. Ikon **gear** di samping judul popup membuka side panel langsung di **Settings**.
 * **Multi-Sumber Transkripsi:** Dengan **Sumber transkrip** = *Rekam audio*, *caption* bawaan Google Meet (menyertakan nama pembicara) dan rekaman audio *tab* (via STT) digabung dalam satu linimasa rapat, diurutkan menurut waktu.
 * **Rekam Video (Opsional):** Rekam isi *tab* Meet sebagai satu fail `.webm` (720p, VP9, ±250 MB/jam) lewat menu klik kanan **Rekam audio + video meeting**. Di mode *Caption Meet* rekaman ini hanya arsip — transkrip tetap dari caption, audionya tidak dikirim ke STT kecuali Anda menekan **Generate transkrip**.
 * **Rekam Mikrofon (Opsional):** Bawaan hanya suara peserta lain (audio *tab*) yang terekam. Nyalakan **Mikrofon** dari popup ikon — atau centang **Rekam mikrofon** di Settings, keduanya kunci yang sama — agar suara Anda ikut dicampur ke rekaman audio dan video; izin mikrofon diminta sekali lewat jendela kecil. Dapat dinyalakan **di tengah rekaman**: mic langsung bergabung tanpa memutus rekaman yang sedang jalan (bagian sebelum itu tetap tanpa mic). Mematikannya di tengah rekaman tidak bisa — hentikan rekamannya dulu.
@@ -74,7 +74,7 @@ Buka `chrome://extensions` → **Load unpacked** → pilih folder hasil *clone*.
 Pasang langsung dari Add-ons resmi Mozilla: **[Meet Transcript di Firefox Add-ons](https://addons.mozilla.org/en-US/firefox/addon/meet-transcript/)** → klik **Add to Firefox**. Update berjalan otomatis. Setelah terpasang, klik ikon Meet Transcript di *toolbar* untuk membuka/menutup *sidebar*.
 
 > [!NOTE]
-> Versi Firefox **caption-only**: fitur Perekaman Audio & Mode STT di bawah tidak tersedia (Firefox tidak punya API `tabCapture`). Transkrip dari *caption*, Riwayat, MoM, dan Kirim ke Gemini/ChatGPT berfungsi penuh.
+> Versi Firefox **caption-only**: fitur Perekaman Audio & Mode STT di bawah tidak tersedia (Firefox tidak punya API `tabCapture`). Transkrip dari *caption* Google Meet dan Zoom web (termasuk penyetelan bahasa caption dan caption tersembunyi), Riwayat, MoM, dan Kirim ke Gemini/ChatGPT berfungsi penuh.
 >
 > Untuk pengembangan: salin folder repo, di salinan itu timpa `manifest.json` dengan isi `manifest.firefox.json`, lalu muat via `about:debugging` → *This Firefox* → *Load Temporary Add-on* (hilang saat Firefox ditutup).
 
@@ -83,7 +83,7 @@ Pasang langsung dari Add-ons resmi Mozilla: **[Meet Transcript di Firefox Add-on
 ## 📖 Penggunaan Dasar (Quick Start)
 
 1. **Mulai Rapat:** Bergabunglah ke Google Meet. Ekstensi mengaktifkan *Closed Captions* (CC) secara otomatis lewat pintasan `c` Meet (diulang beberapa kali bila belum menyala, lalu lewat tombol **Captions and translation**). Caption **tidak tampil di layar** (disembunyikan bawaan) — cek *tab* **Live** di panel untuk memastikan transkrip masuk. Jika kosong, tekan `c` di Meet atau buka **Captions and translation** → **Turn on captions**. CC yang Anda matikan sendiri di tengah rapat tidak dinyalakan ulang.
-2. **Buka Panel:** Klik ikon ekstensi → popup muncul → **Tampilkan detail** membuka *side panel* (Firefox: klik ikon langsung membuka *sidebar*). *Tab* **Live** akan mulai terisi secara otomatis.
+2. **Buka Panel:** Klik ikon ekstensi → popup muncul → **Tampilkan detail** membuka *side panel*, atau ikon **gear** untuk langsung ke **Settings** (Firefox: klik ikon langsung membuka *sidebar*). *Tab* **Live** akan mulai terisi secara otomatis — juga untuk caption Zoom web.
 3. **Rekam Audio/Video (Opsional):** Klik ikon ekstensi → **Rekam** → *Audio saja* atau *Audio + video*. Bisa juga lewat klik kanan di halaman, atau pintasan `Alt+Shift+R` / `Alt+Shift+V`.
 4. **Hasilkan MoM:** Setelah rapat selesai, buka *tab* **Riwayat** → pilih rapat → buka dropdown **Generate MoM** → **Generate MoM** (atau **Kirim ke Gemini** / **Kirim ke ChatGPT** tanpa API key). Dropdown **Copy** berisi *Copy transkrip* / *Copy Prompt+Transkrip*; dropdown **Unduh** berisi *.txt*, *.md*, dan audio/video rekaman bila ada.
 
